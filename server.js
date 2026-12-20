@@ -253,8 +253,11 @@ function validateRunOptions(o = {}) {
   } else throw new Error('Execução sem pasta de projeto: informe a pasta da operação (opção "project", em projects/).');
   const timeout = Number(o.timeoutSec); out.timeoutSec = Number.isFinite(timeout) && timeout >= 10 && timeout <= 7200 ? timeout : 900;
   out.sandbox = o.readOnly === true ? 'read-only' : 'workspace-write';
+  if (o.codexBackend != null && !['default', 'lmstudio'].includes(o.codexBackend)) throw new Error('Backend Codex inválido.');
+  out.backend = o.codexBackend || 'default';
+  if (out.backend === 'lmstudio' && !o.model) throw new Error('Informe o identificador do modelo já instalado no LM Studio.');
   if (o.model) {
-    if (typeof o.model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(o.model)) throw new Error('Modelo Codex inválido.');
+    if (typeof o.model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/.test(o.model)) throw new Error('Modelo Codex inválido.');
     out.model = o.model;
   }
   if (o.codexEffort) { if (!['low', 'medium', 'high', 'xhigh'].includes(o.codexEffort)) throw new Error('Esforço Codex inválido.'); out.effort = o.codexEffort; }

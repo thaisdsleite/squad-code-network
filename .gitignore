@@ -26,3 +26,8 @@ Thumbs.db
 
 # Workspace salvo pelo bridge (data/workspace.json, backups)
 data/
+
+# Local Codex state and generated test reports
+.codex/
+AGENTS.local.md
+tests/ui-results.json

@@ -471,3 +471,23 @@ test('chats are saved per kind, capped and swept when their feature is gone', as
   chats = pageTag(await page(), 'squad-memory').chats;
   assert.equal(chats.agent.a1, undefined);
 });
+
+// Explicit local selection must not silently use a cloud/default model.
+test('LM Studio uses explicit OSS flags and accepts model identifiers', async () => {
+  const { args } = await runCodex('local', { codexBackend:'lmstudio', model:'qwen/qwen3-14b:local' });
+  assert.ok(args.includes('--oss'));
+  assert.equal(args[args.indexOf('--local-provider')+1], 'lmstudio');
+  assert.equal(args[args.indexOf('--model')+1], 'qwen/qwen3-14b:local');
+  for (const options of [{codexBackend:'lmstudio'}, {codexBackend:'other'}, {model:'bad model'}, {model:'x;whoami'}]) {
+    const res=await api('/api/runs',{method:'POST',body:JSON.stringify({prompt:'x',options:{project:'local-test',...options}})});
+    assert.equal(res.status,400);
+  }
+});
+
+test('blocked file edits fail the run even when Codex returns a final message', async () => {
+  const blocked=await runCodex('EDIT_BLOCKED');
+  assert.equal(blocked.events.at(-1).status,'error');
+  assert.match(blocked.events.at(-1).error,/alterações de arquivo/);
+  const recovered=await runCodex('EDIT_RECOVERED');
+  assert.equal(recovered.events.at(-1).status,'done');
+});

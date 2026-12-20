@@ -3,6 +3,7 @@
 // Codex has no --append-system-prompt-file. Keep both sections off the command line.
 function codexInvocation(opts, system, prompt) {
   const args = ['exec', '--json', '--sandbox', opts.sandbox, '--cd', opts.cwd];
+  if (opts.backend === 'lmstudio') args.push('--oss', '--local-provider', 'lmstudio');
   if (opts.model) args.push('--model', opts.model);
   if (opts.effort) args.push('-c', `model_reasoning_effort="${opts.effort}"`);
   args.push('-');
@@ -13,7 +14,7 @@ function codexInvocation(opts, system, prompt) {
 // Translate only known JSONL events. In particular, never pass through a foreign
 // "result" or "exit" that could end the browser's stream early.
 function codexStream(opts, emit) {
-  const started = Date.now(), tools = new Set();
+  const started = Date.now(), tools = new Set(), failedChanges = new Set();
   let session = null, last = '', failure = '', completed = false, usage;
   const message = (type, block) => emit({ type, message: { content: [block] } });
   function itemEvent(type, item) {
@@ -30,6 +31,10 @@ function codexStream(opts, emit) {
         name = 'Bash'; input = { command: item.command }; output = item.aggregated_output;
         break;
       case 'file_change':
+        if (done) for (const change of item.changes || []) {
+          if (['failed', 'declined'].includes(item.status)) failedChanges.add(change.path);
+          else if (item.status === 'completed') failedChanges.delete(change.path);
+        }
         name = 'Edit'; input = { file_path: item.changes?.[0]?.path, changes: item.changes };
         output = JSON.stringify(item.changes || []);
         break;
@@ -82,6 +87,7 @@ function codexStream(opts, emit) {
   // Wait for close: a truncated stream or a nonzero exit must never approve a step.
   function finish(code, stderr, inputError) {
     if (inputError && completed) failure ||= inputError;
+    if (failedChanges.size) failure ||= 'Codex não conseguiu aplicar alterações de arquivo. Confira as permissões e os eventos de ferramenta.';
     if (code !== 0 || !completed || !last) {
       failure ||= stderr.trim().slice(-1500) || inputError || (code !== 0 ? `Codex saiu com código ${code}.` :
         !completed ? 'Fluxo do Codex interrompido antes de turn.completed.' : 'Codex terminou sem resposta.');

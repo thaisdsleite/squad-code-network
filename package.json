@@ -7,7 +7,9 @@
     "start": "node server.js",
     "dev": "node scripts/dev.mjs",
     "build": "python build.py",
-    "test": "node --test tests/bridge.test.mjs"
+    "test": "node --test tests/bridge.test.mjs",
+    "build:ui": "node scripts/build.mjs",
+    "test:real": "node tests/real-smoke.mjs"
   },
   "engines": {
     "node": ">=22"

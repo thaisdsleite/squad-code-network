@@ -12,6 +12,11 @@ if (args[0] === '--version') {
   emit({ type: 'turn.started' });
   if (input === 'SLEEP') await new Promise(resolve => setTimeout(resolve, 10000));
   if (input === 'WARNING') item('error', { severity: 'warning', message: 'Deprecated config key' });
+  if (input === 'EDIT_BLOCKED') item('file_change', {id:'blocked',status:'failed',changes:[{path:'blocked.txt',kind:'add'}]});
+  if (input === 'EDIT_RECOVERED') {
+    item('file_change', {id:'retry1',status:'failed',changes:[{path:'retry.txt',kind:'add'}]});
+    item('file_change', {id:'retry2',status:'completed',changes:[{path:'retry.txt',kind:'add'}]});
+  }
   if (input === 'ITEM_ERROR') item('error', { severity: 'error', message: 'fatal item' });
   if (input === 'NO_SEVERITY') item('error', { message: 'unspecified item error' });
   item('agent_message', { id: 'intro', text: 'Vou verificar.' });
