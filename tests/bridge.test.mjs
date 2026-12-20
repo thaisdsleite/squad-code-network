@@ -1,4 +1,4 @@
-// Bridge integration tests: `node --test tests/`. Uses tests/fake-claude.mjs, so no API calls are made.
+// Bridge integration tests: `node --test tests/`. Uses a fake Codex CLI, so no API calls are made.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const fakeCodex = path.join(ROOT, 'tests', 'fake-codex.mjs');
 const PORT = 4400 + Math.floor(Math.random() * 300);
 const BASE = `http://127.0.0.1:${PORT}`;
 const tmp = prefix => mkdtempSync(path.join(tmpdir(), prefix));
@@ -28,7 +29,7 @@ let server, token, nextPort = PORT + 1;
 async function startBridge(dataDir, port = nextPort++) {
   const proc = spawn(process.execPath, [path.join(ROOT, 'server.js'), '--port', String(port)], {
     cwd: workdir,
-    env: { ...process.env, TEMP: tempRoot, TMP: tempRoot, TMPDIR: tempRoot, SQUAD_HOME: home, SQUAD_PROJECTS_DIR: projectsRoot, SQUAD_DATA_DIR: dataDir, SQUAD_CLAUDE_BIN: path.join(ROOT, 'tests', 'fake-claude.mjs'), SQUAD_PRINT_TOKEN: '1' },
+    env: { ...process.env, TEMP: tempRoot, TMP: tempRoot, TMPDIR: tempRoot, SQUAD_HOME: home, SQUAD_PROJECTS_DIR: projectsRoot, SQUAD_DATA_DIR: dataDir, SQUAD_CODEX_BIN: fakeCodex, SQUAD_PRINT_TOKEN: '1' },
   });
   let out = '';
   const tok = await new Promise((resolve, reject) => {
@@ -78,188 +79,139 @@ test('rejects missing token and foreign origin', async () => {
   assert.equal((await api('/api/health', { headers: { origin: 'http://evil.example' } })).status, 403);
 });
 
-test('health reports fake claude version', async () => {
-  const body = await (await api('/api/health')).json();
-  assert.equal(body.ok, true);
-  assert.match(body.claudeVersion, /9\.9\.9/);
-  assert.equal(body.projectsDir, realpathSync.native(projectsRoot));
+test('Codex is the default and the legacy provider and settings are unavailable', async () => {
+  assert.equal((await (await api('/api/health')).json()).codexVersion, 'codex-cli 1.2.3-fake');
+  assert.equal((await api('/api/health?provider=claude')).status, 400);
+  for (const method of ['GET','PUT']) assert.equal((await api('/api/claude/settings', {method})).status, 404);
+  const res = await api('/api/runs', {method:'POST',body:JSON.stringify({prompt:'x',options:{provider:'claude',project:'test'}})});
+  assert.equal(res.status, 400);
 });
 
-test('project runs get their own folder under the projects root, without the app CLAUDE.md or an enclosing git repo', async () => {
-  const folder = 'op-001-atlas-commerce', dir = path.join(projectsRoot, folder);
-  assert.equal(existsSync(dir), false);
-  // The projects root inside a git repository, like projects/ inside a clone of this app.
-  let git = true;
-  try { execFileSync('git', ['init', '-q', projectsRoot], { stdio: 'ignore' }); } catch { git = false; }
-  const res = await api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'build it GITCHECK', options: { project: folder, cwd: workdir } }) });
+async function runCodex(prompt, options = {}, systemPrompt = '') {
+  const res = await api('/api/runs', { method: 'POST', body: JSON.stringify({
+    prompt, systemPrompt, options: { provider: 'codex', project: 'codex-test', timeoutSec: 10, ...options },
+  }) });
   assert.equal(res.status, 201, await res.clone().text());
-  const { runId, args, cwd } = await res.json();
-  assert.ok(existsSync(dir));
-  assert.equal(cwd, realpathSync.native(dir));
-  assert.equal(args[args.indexOf('--settings') + 1], '<settings-file>');
-  const events = await collect(runId);
-  const init = events.find(e => e.type === 'system' && e.subtype === 'init');
-  assert.equal(init.cwd, realpathSync.native(dir));
-  assert.ok(init.settings.claudeMdExcludes.includes(realpathSync.native(path.join(ROOT, 'CLAUDE.md')).replace(/\\/g, '/')));
-  assert.equal(init.settings.permissions.blockReadsOutsideWorkingDirectories, true);
-  // The folder is its own repository and git stops at the projects root: the agents' git commands never reach the enclosing one.
-  assert.ok(init.gitCeiling.split(path.delimiter).includes(realpathSync.native(projectsRoot)));
-  if (git) {
-    assert.ok(existsSync(path.join(dir, '.git')));
-    assert.equal(path.resolve(init.gitTop).toLowerCase(), realpathSync.native(dir).toLowerCase());
+  const started = await res.json();
+  return { ...started, events: await collect(started.runId) };
+}
+
+test('Codex uses its own health check and requires a project', async () => {
+  const health = await (await api('/api/health?provider=codex')).json();
+  assert.equal(health.codexVersion, 'codex-cli 1.2.3-fake');
+  assert.equal(health.codexPath, fakeCodex);
+  assert.equal(health.claudeVersion, undefined);
+  assert.equal((await api('/api/health?provider=unknown')).status, 400);
+  const missing = path.join(workdir, 'missing.mjs');
+  const bad = await (await api('/api/health?provider=codex&codexPath=' + encodeURIComponent(missing))).json();
+  assert.equal(bad.codexVersion, null);
+  assert.match(bad.codexError, /não encontrado/);
+  for (const options of [{ provider: 'unknown' }, { cwd: workdir }, { project: '../escape' },
+    { project: 'codex-test', model: '--trust' }, { project: 'codex-test', codexPath: missing }]) {
+    const res = await api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'x', options: { provider: 'codex', ...options } }) });
+    assert.equal(res.status, 400);
   }
-  rmSync(path.join(projectsRoot, '.git'), { recursive: true, force: true });
-  assert.equal(events.at(-1).status, 'done');
-  // Runs without a project keep the plain cwd, no extra settings and no git ceiling.
-  const plain = await (await api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'x', options: { cwd: workdir } }) })).json();
-  assert.ok(!plain.args.includes('--settings'));
-  const plainInit = (await collect(plain.runId)).find(e => e.type === 'system' && e.subtype === 'init');
-  assert.equal(plainInit.gitCeiling, process.env.GIT_CEILING_DIRECTORIES || null);
-  // Neither a project nor a folder: refused, never run in the bridge's own folder.
-  const none = await api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'x', options: {} }) });
-  assert.equal(none.status, 400);
-  assert.match((await none.json()).error, /pasta de projeto/);
+});
+test('Codex passes validated reasoning effort', async () => { for (const level of ['low', 'medium']) { const { args } = await runCodex('teste', { codexEffort: level }); const i = args.indexOf('-c'); assert.notEqual(i, -1); assert.equal(args[i + 1], `model_reasoning_effort="${level}"`); } const res = await api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'x', options: { provider: 'codex', project: 'codex-test', codexEffort: 'invalid' } }) }); assert.equal(res.status, 400); });
+
+test('Codex uses project sandbox and UTF-8 stdin, translates tool pairs and keeps the last message', async () => {
+  const prompt = 'Revisão 🧪\n"aspas" & | %PATH% ! < >', system = 'Você é a revisora.';
+  const { events, args, cwd, runId } = await runCodex(prompt, {
+    cwd: workdir, claudePath: 'missing', model: 'test-model', permissionMode: 'bypassPermissions',
+    agents: { bad: {} }, tools: ['Read'], allowedTools: ['Agent'], addDirs: [workdir],
+    maxBudgetUsd: 1, effort: 'high', sandbox: 'danger-full-access',
+  }, system);
+  assert.equal(cwd, realpathSync.native(path.join(projectsRoot, 'codex-test')));
+  assert.deepEqual(args, ['exec', '--json', '--sandbox', 'workspace-write', '--cd', cwd, '--model', 'test-model', '-']);
+  assert.equal(events[0].provider, 'codex');
+  const init = events.find(e => e.type === 'system');
+  assert.equal(init.session_id, 'fake-thread');
+  assert.equal(init.model, 'test-model');
+  const blocks = events.flatMap(e => e.message?.content || []);
+  const calls = blocks.filter(b => b.type === 'tool_use'), results = blocks.filter(b => b.type === 'tool_result');
+  assert.deepEqual(calls.map(b => b.name), ['Bash', 'Edit', 'mcp__demo__lookup', 'WebSearch']);
+  assert.equal(calls[0].input.command, 'example');
+  assert.equal(calls[1].input.file_path, 'demo.txt');
+  assert.deepEqual(results.map(b => b.tool_use_id), calls.map(b => b.id));
+  assert.equal(results[0].is_error, true);
+  assert.equal(results[0].content, 'command failed');
+  assert.equal(events.filter(e => e.type === 'exit').length, 1);
+  assert.equal(events.filter(e => e.type === 'result').length, 1);
+  assert.ok(events.some(e => e.type === 'raw'));
+  const exit = events.at(-1);
+  assert.equal(exit.status, 'done');
+  assert.equal(exit.costUsd, null);
+  assert.equal(exit.sessionId, 'fake-thread');
+  assert.equal(blocks.at(-1).text, exit.result);
+  const seen = JSON.parse(exit.result);
+  assert.deepEqual(seen.args, args);
+  assert.equal(seen.input, `# Instruções do agente\n${system}\n\n# Solicitação\n${prompt}`);
+  assert.equal(seen.cwd, cwd);
+  assert.ok(seen.ceiling.split(path.delimiter).includes(realpathSync.native(projectsRoot)));
+  const detail = await (await api('/api/runs/' + runId)).json();
+  assert.equal(detail.result.result, exit.result);
+  assert.equal(detail.result.usage.input_tokens, 20);
 });
 
-test('squad colleagues go to claude as an --agents file, with forwarded subagent text on request', async () => {
-  const agents = { argus: { description: 'ARGUS, arquiteto. Chame para decisões de arquitetura.', prompt: 'Você é o ARGUS.', tools: ['Read', 'Grep'], model: 'haiku', effort: 'low', color: 'ignored' }, echo: { description: 'ECHO, QA.' } };
-  const res = await api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'implement', options: { cwd: workdir, agents, forwardSubagents: true, tools: ['Read', 'Agent'] } }) });
-  assert.equal(res.status, 201, await res.clone().text());
-  const { runId, args } = await res.json();
-  assert.equal(args[args.indexOf('--agents') + 1], '<agents-file>');
-  assert.ok(args.includes('--forward-subagent-text'));
-  const events = await collect(runId);
-  const init = events.find(e => e.type === 'system' && e.subtype === 'init');
-  assert.equal(init.foregroundAgents, true, 'colleague calls must run in the foreground');
-  assert.deepEqual(init.agents, { argus: { description: agents.argus.description, prompt: 'Você é o ARGUS.', tools: ['Read', 'Grep'], model: 'haiku', effort: 'low' }, echo: { description: 'ECHO, QA.', prompt: '' } });
-  const call = events.find(e => e.type === 'assistant' && e.message.content.some(b => b.type === 'tool_use' && b.name === 'Agent'));
-  assert.equal(call.message.content.find(b => b.name === 'Agent').input.subagent_type, 'argus');
-  assert.ok(events.some(e => e.type === 'assistant' && e.parent_tool_use_id === 'call-1'));
-  assert.ok(events.some(e => e.type === 'user' && e.message.content.some(b => b.type === 'tool_result' && b.tool_use_id === 'call-1')));
-  assert.equal(events.at(-1).status, 'done');
-  // The temp file is removed when the run ends (asynchronously, right after the stream closes).
-  const tmp = path.join(tempRoot, readdirSync(tempRoot).find(d => d.startsWith('squad-code-')));
-  const left = () => readdirSync(tmp).filter(f => f.endsWith('.agents.json'));
-  for (let i = 0; i < 20 && left().length; i++) await new Promise(r => setTimeout(r, 50));
-  assert.deepEqual(left(), []);
-  // forwardSubagents only with true.
-  const plain = await (await api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'x', options: { cwd: workdir, agents: { argus: agents.argus }, forwardSubagents: 'yes' } }) })).json();
-  assert.ok(plain.args.includes('--agents') && !plain.args.includes('--forward-subagent-text'));
-  const plainEvents = await collect(plain.runId);
-  assert.ok(!plainEvents.some(e => e.parent_tool_use_id));
+test('Codex chats can narrow the sandbox and inherit the CLI model', async () => {
+  const { args, cwd, events } = await runCodex('chat', { readOnly: true });
+  assert.deepEqual(args, ['exec', '--json', '--sandbox', 'read-only', '--cd', cwd, '-']);
+  assert.equal(JSON.parse(events.at(-1).result).input, 'chat');
 });
 
-test('rejects invalid squad agent definitions', async () => {
-  const many = Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`a${i}`, { description: 'x' }]));
-  for (const agents of [[], 'argus', { 'Bad Key': { description: 'x' } }, { argus: 'x' }, { argus: {} }, { argus: { description: 'x', tools: ['Bash; rm'] } }, { argus: { description: 'x', model: 'a b' } }, { argus: { description: 'x', effort: 'turbo' } }, many]) {
-    const res = await api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'x', options: { cwd: workdir, agents } }) });
-    assert.equal(res.status, 400, JSON.stringify(agents).slice(0, 80));
+test('Codex keeps the final answer after a deprecated config warning', async () => {
+  const { events } = await runCodex('WARNING');
+  assert.equal(events.at(-2).is_error, false);
+  assert.equal(events.at(-1).status, 'done');
+  assert.equal(JSON.parse(events.at(-1).result).input, 'WARNING');
+});
+
+test('Codex rejects failed, truncated and nonzero runs even after assistant text', async () => {
+  for (const [prompt, expected] of [
+    ['FAIL', /fake failure/], ['ERROR', /fake error/],
+    ['ITEM_ERROR', /fatal item/], ['NO_SEVERITY', /unspecified item error/],
+    ['CUT', /turn.completed/], ['NONZERO', /bad exit/],
+  ]) {
+    const { events } = await runCodex(prompt);
+    assert.equal(events.at(-2).is_error, true);
+    assert.equal(events.at(-1).status, 'error');
+    assert.match(events.at(-1).error, expected);
   }
+});
+
+test('Windows resolves the npm .cmd sibling and passes stdin through paths with spaces', { skip: process.platform !== 'win32' }, async () => {
+  const dir = path.join(workdir, 'fake cli');
+  mkdirSync(dir);
+  const base = path.join(dir, 'codex');
+  writeFileSync(base, 'not a Windows executable');
+  writeFileSync(base + '.ps1', 'exit 2');
+  writeFileSync(base + '.cmd', `@echo off\r\n"${process.execPath}" "${fakeCodex}" %*\r\n`);
+  const health = await (await api('/api/health?provider=codex&codexPath=' + encodeURIComponent(base + '.ps1'))).json();
+  assert.equal(health.codexPath, base + '.cmd');
+  const prompt = 'atenção & "Olá" | %TEMP% !\nsegunda linha';
+  const { events, args } = await runCodex(prompt, { codexPath: base });
+  const seen = JSON.parse(events.at(-1).result);
+  assert.equal(seen.input, prompt);
+  assert.deepEqual(seen.args, args);
 });
 
 test('rejects project folder names that are not plain slugs', async () => {
+  const before = readdirSync(projectsRoot).sort();
   for (const project of ['../escape', 'a/b', 'a\\b', 'CON', 'con', 'Op-001', '-x', 'a.b', 'x'.repeat(81)]) {
     const res = await api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'x', options: { project } }) });
     assert.equal(res.status, 400, project);
   }
   assert.ok(!existsSync(path.join(path.dirname(projectsRoot), 'escape')));
-  assert.deepEqual(readdirSync(projectsRoot).filter(d => d !== 'op-001-atlas-commerce'), []);
-});
-
-test('run streams events and final result with system prompt and flags', async () => {
-  const res = await api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'hello agent', systemPrompt: 'be brief', options: { cwd: workdir, model: 'haiku', permissionMode: 'acceptEdits', allowedTools: ['Read', 'Bash(git *)'] } }) });
-  assert.equal(res.status, 201);
-  const { runId, args } = await res.json();
-  assert.ok(args.includes('--permission-mode') && args.includes('acceptEdits'));
-  const events = await collect(runId);
-  const init = events.find(e => e.type === 'system' && e.subtype === 'init');
-  assert.equal(init.model, 'haiku');
-  assert.equal(init.foregroundAgents, false);
-  assert.ok(events.some(e => e.type === 'assistant'));
-  const exit = events.at(-1);
-  assert.equal(exit.type, 'exit');
-  assert.equal(exit.status, 'done');
-  assert.equal(exit.result, 'ECHO:hello agent|SYS:be brief');
-  assert.equal(exit.costUsd, 0.001);
-});
-
-test('partial streams text deltas only when asked (chat runs)', async () => {
-  const run = async options => { const res = await api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'chat', options: { cwd: workdir, ...options } }) }); assert.equal(res.status, 201); const { runId, args } = await res.json(); return { args, events: await collect(runId) }; };
-  const live = await run({ partial: true, tools: [], permissionMode: 'dontAsk' });
-  assert.ok(live.args.includes('--include-partial-messages'));
-  const deltas = live.events.filter(e => e.type === 'stream_event' && e.event?.delta?.type === 'text_delta').map(e => e.event.delta.text);
-  assert.equal(deltas.join(''), 'working');
-  assert.equal(live.events.at(-1).status, 'done');
-  const plain = await run({ partial: 'yes' });
-  assert.ok(!plain.args.includes('--include-partial-messages'));
-  assert.ok(!plain.events.some(e => e.type === 'stream_event'));
-});
-
-test('recreates its temp folder when it disappears', async () => {
-  // OS temp cleanup can remove the (usually empty) folder while the bridge keeps running.
-  const dirs = readdirSync(tempRoot).filter(d => d.startsWith('squad-code-'));
-  assert.equal(dirs.length, 1);
-  rmSync(path.join(tempRoot, dirs[0]), { recursive: true, force: true });
-  const res = await api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'still there?', systemPrompt: 'soul of the agent', options: { cwd: workdir } }) });
-  assert.equal(res.status, 201, await res.clone().text());
-  const exit = (await collect((await res.json()).runId)).at(-1);
-  assert.equal(exit.status, 'done');
-  assert.equal(exit.result, 'ECHO:still there?|SYS:soul of the agent');
-});
-
-test('failed run reports error', async () => {
-  const { runId } = await (await api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'FAIL please', options: { cwd: workdir } }) })).json();
-  const exit = (await collect(runId)).at(-1);
-  assert.equal(exit.status, 'error');
-  assert.equal(exit.isError, true);
+  assert.deepEqual(readdirSync(projectsRoot).sort(), before);
 });
 
 test('cancel kills a running process', async () => {
-  const { runId } = await (await api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'SLEEP', options: { cwd: workdir } }) })).json();
+  const { runId } = await (await api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'SLEEP', options: { project: 'history' } }) })).json();
   const pending = collect(runId);
   await new Promise(r => setTimeout(r, 400));
   await api(`/api/runs/${runId}/cancel`, { method: 'POST' });
   const exit = (await pending).at(-1);
   assert.equal(exit.status, 'cancelled');
-});
-
-test('rejects invalid options', async () => {
-  const res = await api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'x', options: { cwd: workdir, permissionMode: 'yolo' } }) });
-  assert.equal(res.status, 400);
-  assert.match((await res.json()).error, /permissão/);
-  const res2 = await api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'x', options: { cwd: workdir, allowedTools: ['Bash; rm -rf /'] } }) });
-  assert.equal(res2.status, 400);
-  assert.match((await res2.json()).error, /Ferramenta/);
-});
-
-test('settings.json read/write with backup (user and project scope)', async () => {
-  const empty = await (await api('/api/claude/settings?scope=user')).json();
-  assert.equal(empty.exists, false);
-  let res = await api('/api/claude/settings?scope=user', { method: 'PUT', body: JSON.stringify({ text: '{"model":"sonnet"}' }) });
-  assert.equal((await res.json()).backup, null);
-  res = await api('/api/claude/settings?scope=user', { method: 'PUT', body: JSON.stringify({ text: '{"model":"opus"}' }) });
-  const saved = await res.json();
-  assert.ok(saved.backup && existsSync(saved.backup));
-  assert.deepEqual(JSON.parse(readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8')), { model: 'opus' });
-  assert.deepEqual(JSON.parse(readFileSync(saved.backup, 'utf8')), { model: 'sonnet' });
-
-  res = await api(`/api/claude/settings?scope=project&cwd=${encodeURIComponent(workdir)}`, { method: 'PUT', body: JSON.stringify({ text: '{"permissions":{"allow":["Read"]}}' }) });
-  assert.equal(res.status, 200);
-  assert.ok(existsSync(path.join(workdir, '.claude', 'settings.json')));
-
-  // A project folder that has no run yet: reading does not create it, saving does.
-  const fresh = await (await api('/api/claude/settings?scope=local&project=op-002-loja')).json();
-  assert.equal(fresh.exists, false);
-  assert.equal(existsSync(path.join(projectsRoot, 'op-002-loja')), false);
-  res = await api('/api/claude/settings?scope=project&project=op-002-loja', { method: 'PUT', body: JSON.stringify({ text: '{"model":"haiku"}' }) });
-  assert.equal(res.status, 200);
-  assert.deepEqual(JSON.parse(readFileSync(path.join(projectsRoot, 'op-002-loja', '.claude', 'settings.json'), 'utf8')), { model: 'haiku' });
-  assert.equal((await api('/api/claude/settings?scope=project&project=..%2Fx')).status, 400);
-
-  res = await api('/api/claude/settings?scope=user', { method: 'PUT', body: JSON.stringify({ text: '[1,2]' }) });
-  assert.equal(res.status, 400);
-  res = await api('/api/claude/settings?scope=user', { method: 'PUT', body: JSON.stringify({ text: '{bad' }) });
-  assert.equal(res.status, 400);
 });
 
 test('workspace is saved in SQLite, injected into the page and guarded against stale writes', async () => {
@@ -440,12 +392,12 @@ test('run history survives a restart; a run cut by a dead bridge comes back inte
   let b = await startBridge(dir);
   let res = await b.api('/api/setup', { method: 'POST', body: JSON.stringify({ version: 2, agents: [], projects: [{ id: 'p1', name: 'Histórico' }], squads: [] }) });
   assert.equal(res.status, 201);
-  res = await b.api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'hello', label: 'passo', options: { cwd: workdir, partial: true }, meta: { projectId: 'p1', agentId: 'agent-x', featureId: 'f1', kind: 'step', other: 'x' } }) });
+  res = await b.api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'hello', label: 'passo', options: { project: 'history', partial: true }, meta: { projectId: 'p1', agentId: 'agent-x', featureId: 'f1', kind: 'step', other: 'x' } }) });
   assert.equal(res.status, 201);
   const done = (await res.json()).runId;
   const live = await collect(done, b.base, b.token);
   assert.equal(live.at(-1).type, 'exit');
-  res = await b.api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'SLEEP', options: { cwd: workdir }, meta: { projectId: 'p1', kind: 'chat' } }) });
+  res = await b.api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'SLEEP', options: { project: 'history' }, meta: { projectId: 'p1', kind: 'chat' } }) });
   const cut = (await res.json()).runId;
   await new Promise(r => setTimeout(r, 700)); // the first events reach the database
   await b.stop();
@@ -457,19 +409,19 @@ test('run history survives a restart; a run cut by a dead bridge comes back inte
   assert.equal(first.status, 'done');
   assert.equal(first.agentId, 'agent-x');
   assert.equal(first.kind, 'step');
-  assert.equal(first.costUsd, 0.001);
+  assert.equal(first.costUsd, null);
   assert.equal(list.find(r => r.id === cut).status, 'interrupted');
   // Replay from the database: the same events, without the partial text deltas.
   const replay = await collect(done, b.base, b.token);
   assert.deepEqual(replay.map(e => e.type), live.filter(e => e.type !== 'stream_event').map(e => e.type));
-  assert.ok(live.some(e => e.type === 'stream_event'));
+  assert.ok(live.some(e => e.type === 'assistant'));
   const cutEvents = await collect(cut, b.base, b.token);
   assert.equal(cutEvents.at(-1).type, 'exit');
   assert.equal(cutEvents.at(-1).status, 'interrupted');
   try { process.kill(cutEvents.find(e => e.subtype === 'spawned').pid); } catch {}
   const detail = await (await b.api(`/api/runs/${done}`)).json();
   assert.equal(detail.run.status, 'done');
-  assert.equal(detail.result.costUsd, 0.001);
+  assert.equal(detail.result.costUsd, null);
   assert.equal((await b.api('/api/runs/nope')).status, 404);
   await b.stop();
 });

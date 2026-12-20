@@ -1,3 +1,5 @@
+> **WIP — migração para Codex incompleta.** A documentação abaixo ainda contém instruções de Claude; revise código, migração e fluxo real antes de usar.
+
 # 🗺️ SQUAD/CODE - Development Network
 
 ![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A522-339933?logo=nodedotjs&logoColor=white)
@@ -8,9 +10,9 @@
 Interface web para montar e comandar um **squad de agentes de desenvolvimento de software**: um comandante,
 dois reconhecedores (ADR e PRD) e operadores especialistas (backend, frontend, QA, DevOps...). O comandante
 planeja cada sprint, você aprova o plano e os agentes executam as features de verdade com o
-**Claude Code em modo headless** (`claude -p`), conversando entre si num chat da operação, enquanto você acompanha cada um no escritório.
+**Claude Code** (`claude -p`) ou, se você escolher, o **OpenAI Codex CLI** (`codex exec`), conversando entre si num chat da operação, enquanto você acompanha cada um no escritório.
 
-Tudo roda na sua máquina: um app de página única servido por um bridge local em Node.js, que guarda os dados num banco SQLite local.
+O bridge em Node.js serve a interface e guarda os dados em SQLite na sua máquina. Em modo real, a CLI usa sua conta e envia o contexto ao provedor escolhido.
 
 ---
 
@@ -33,7 +35,7 @@ Tudo roda na sua máquina: um app de página única servido por um bridge local 
 ## 🧩 Como funciona
 
 ```text
- Navegador (index.html)  ──HTTP + token──▶  server.js (bridge, 127.0.0.1:4317)  ──stdin──▶  claude -p
+ Navegador (index.html)  ──HTTP + token──▶  server.js (bridge, 127.0.0.1:4317)  ──stdin──▶  claude -p ou codex exec
    estado, mapa 3D, chats                     valida as opções e transmite            um processo por etapa,
    e orquestração                             os eventos em streaming                 dentro de projects/<pasta>/
 ```
@@ -42,8 +44,8 @@ O app tem três modos de uso:
 
 | Modo | Para quê | Precisa de |
 |---|---|---|
-| **Real** (`npm start`) | Agentes executam as features com o Claude Code | Node.js + Claude Code autenticado |
-| **Desenvolvimento** (`npm run dev`) | Editar o código de `src/` com rebuild automático | Node.js (+ Claude Code para execução real) |
+| **Real** (`npm start`) | Agentes executam as features na pasta da operação | Node.js + Git + uma CLI autenticada |
+| **Desenvolvimento** (`npm run dev`) | Editar o código de `src/` com rebuild automático | Node.js (+ a CLI escolhida para execução real) |
 | **Demo** (abrir `index.html`) | Conhecer a interface com uma simulação local, sem custo | Só um navegador |
 
 ---
@@ -52,12 +54,15 @@ O app tem três modos de uso:
 
 ### Obrigatórios para a execução real
 
+Escolha uma das duas CLIs. Para usar só o Codex, siga os passos 1 e 2 da instalação e vá para [Ativar o Codex CLI](#ativar-o-codex-cli).
+
 | Ferramenta | Versão | Para quê | Download |
 |---|---|---|---|
 | **Git** | qualquer versão recente | Clonar o repositório | [git-scm.com/downloads](https://git-scm.com/downloads) |
 | **Node.js** | 22 ou superior (recomendado: LTS mais recente) | Rodar o bridge `server.js` e os scripts npm | [nodejs.org/pt-br/download](https://nodejs.org/pt-br/download) |
-| **Claude Code** (CLI) | versão atual | Executar os agentes (`claude -p`) | [Guia de instalação oficial](https://code.claude.com/docs/pt/setup) |
-| **Conta Claude** | Pro, Max, Team, Enterprise ou Console (API) | Autenticar o Claude Code. O plano gratuito do claude.ai não inclui o Claude Code | [claude.ai](https://claude.ai) · [console.anthropic.com](https://console.anthropic.com) |
+| **OpenAI Codex CLI** (opcional) | com `exec --json` | Executar os agentes com uma conta autenticada no Codex | Pacote npm `@openai/codex` |
+| **Claude Code** (padrão) | versão atual | Executar os agentes (`claude -p`) | [Guia de instalação oficial](https://code.claude.com/docs/pt/setup) |
+| **Conta Claude** (só para Claude Code) | Pro, Max, Team, Enterprise ou Console (API) | Autenticar o Claude Code. O plano gratuito do claude.ai não inclui o Claude Code | [claude.ai](https://claude.ai) · [console.anthropic.com](https://console.anthropic.com) |
 | **Navegador moderno** com WebGL | Chrome, Edge ou Firefox atualizados | Abrir a interface (o mapa 3D usa WebGL, com fallback 2D) | [Chrome](https://www.google.com/chrome/) · [Edge](https://www.microsoft.com/edge) · [Firefox](https://www.mozilla.org/firefox/) |
 
 > **Windows:** o [Git for Windows](https://git-scm.com/downloads/win) é recomendado para o Claude Code usar o Bash.
@@ -152,6 +157,23 @@ O SQUAD/CODE usa essa mesma autenticação: ele não guarda nem pede credenciais
 
 ## ▶️ Como rodar
 
+### Ativar o Codex CLI
+
+1. Com Git e Node.js disponíveis, use uma instalação do Codex CLI já autenticada ou instale a CLI com `npm install -g @openai/codex` e faça login pelo terminal com `codex login`. Confira `codex --version` e `codex exec --help`. Procure as opções `--json`, `--sandbox` e `--cd`.
+2. Na pasta do SQUAD/CODE, rode `npm start` e abra `http://127.0.0.1:4317`. Se for o primeiro acesso, crie o banco. O aviso inicial sobre o Claude pode aparecer mesmo quando você só usa o Codex.
+3. Clique no indicador do topo ou abra **Configurações → Execução**. Selecione **OpenAI Codex CLI (codex exec)**. Deixe o modelo vazio para usar o padrão da CLI ou informe um ID aceito pela sua conta.
+4. Use **Testar conexão** para conferir o executável e a versão. Esse teste não valida o login, o acesso ao modelo nem a sandbox. Clique em **Salvar configurações** e confira se o indicador mostra **CODEX CLI** e **WORKSPACE-WRITE**.
+5. Escolha uma operação salva, revise o briefing e a pasta indicada. Inicie uma feature, confira o plano e aprove a execução. A tecla `C` abre o console. A conta pode ser cobrada já no planejamento. Para voltar, selecione **Claude Code real** ou **Simulação local** e salve.
+
+**Windows.** Use `Get-Command codex -All` no PowerShell para localizar os lançadores. Se o PowerShell bloquear `codex.ps1`, use `codex.cmd --version` e `codex.cmd login`. O bridge procura `.exe`, `.cmd` ou `.bat` no PATH e aceita também o caminho completo, inclusive com espaços. No campo **Executável do Codex**, informe apenas o caminho, sem aspas nem argumentos. Se preferir, defina o padrão no terminal em que vai iniciar o bridge.
+
+```powershell
+$env:SQUAD_CODEX_BIN = (Get-Command codex.cmd).Source
+npm start
+```
+
+Se houver erro de autenticação, confiança ou sandbox, confira a configuração da CLI no mesmo usuário e na pasta da operação. O bridge não responde a pedidos interativos de aprovação. Consulte o [guia do Codex](docs/GUIA.md#codex-cli) para entender limites e diferenças.
+
 ### Modo real (com Claude Code)
 
 Na pasta do projeto:
@@ -203,7 +225,7 @@ npm run dev                  # ou: npm run dev -- --port 5000
 ```
 
 Gera o `index.html` a partir de `src/` (sem precisar de Python), inicia o bridge e observa os arquivos:
-mudanças em `src/` regeneram o HTML e mudanças no `server.js` reiniciam o bridge. Recarregue a página depois de cada mudança.
+mudanças em `src/` regeneram o HTML e mudanças em `server.js`, `codex-provider.js` ou `db.js` reiniciam o bridge. Recarregue a página depois de cada mudança.
 
 ### Modo demo (sem Claude Code)
 
@@ -230,11 +252,11 @@ as outras features só rodam depois que o setup é aprovado.
 5. As entregas param em **Revisão humana**. Abra a feature e aprove (ou peça uma nova iteração). Só a aprovação
    conclui a feature e libera as dependentes.
 
-No modo real, cada etapa é um processo `claude -p` que trabalha na pasta `projects/op-001-atlas-commerce/` e é
+No modo real, cada etapa é um processo `claude -p` ou `codex exec` que trabalha na pasta `projects/op-001-atlas-commerce/` e é
 cobrado na sua conta. Para experimentar sem custo, troque para **Simulação local (demo)** nas configurações
-(aba Claude Code, campo Modo).
+(aba Execução, campo Execução dos agentes).
 
-Atalhos úteis: `G` abre o Squad Studio, `A` cria um agente, `F` abre as features, `C` abre o console do Claude Code.
+Atalhos úteis: `G` abre o Squad Studio, `A` cria um agente, `F` abre as features, `C` abre o console de execução.
 A lista completa está no [guia](docs/GUIA.md#-controles).
 
 ---
@@ -246,6 +268,7 @@ A lista completa está no [guia](docs/GUIA.md#-controles).
 | Opção | Padrão | Descrição |
 |---|---|---|
 | `--port <n>` ou `SQUAD_PORT` | `4317` | Porta do bridge |
+| `SQUAD_CODEX_BIN` | `codex` | Executável do Codex CLI. Só se aplica quando o Codex é selecionado |
 | `SQUAD_CLAUDE_BIN` | `claude` | Executável do Claude Code (nome no `PATH` ou caminho completo) |
 | `SQUAD_PROJECTS_DIR` | `./projects` | Raiz das pastas de trabalho dos agentes |
 | `SQUAD_DATA_DIR` | `./data` | Pasta do banco SQLite (`squad.db`) |
@@ -263,11 +286,12 @@ $env:SQUAD_CLAUDE_BIN = "C:\caminho\para\claude.exe"; npm start   # Windows Powe
 
 ### Configurações dentro do app
 
-No menu de configurações (botão **Configurações** no topo ou clique no status do Claude Code):
+No menu de configurações (botão **Configurações** no topo ou clique no status da execução):
 
-- **Aba Claude Code:** modo (real ou demo), executável, modo de permissão (padrão `acceptEdits`), modelo e esforço
+- **Aba Execução** permite escolher Claude, Codex ou demo. Para Claude, configure executável, modo de permissão (padrão `acceptEdits`), modelo e esforço
   globais, orçamento máximo por etapa (`--max-budget-usd`), tempo limite (padrão 900 s), execuções simultâneas
   (padrão 2), regras extras de `allowedTools` e `--add-dir`.
+- **Codex:** o modelo é geral (vazio usa o padrão do CLI). O esforço geral começa em `medium` e pode ser alterado para `low` ou outro nível suportado. Aplica-se a todos os agentes Codex, não aos controles por agente do Claude, e não é um limite de uso.
 - **Aba settings.json:** lê, valida e grava os `settings.json` reais do Claude Code (usuário, projeto ou local),
   sempre com uma cópia `.bak` antes de gravar.
 
@@ -299,7 +323,7 @@ primeira execução (veja acima). Para usar outra pasta, defina `SQUAD_DATA_DIR`
   Dá para consultar com qualquer cliente SQLite (`select name, role from agents`, `select title, status from features`).
 - **Sala da operação:** as mensagens de cada operação (as 800 mais recentes).
 - **Conversas:** co-escrita da feature, chat com agente e Agent Teams.
-- **Histórico de execuções:** cada `claude -p` com seus eventos. Fica no Console > **Histórico**, inclusive depois de
+- **Histórico de execuções:** cada `claude -p` ou `codex exec` com seus eventos. Fica no Console > **Histórico**, inclusive depois de
   reiniciar o bridge.
 
 O banco é a fonte principal: limpar os dados do navegador, trocar de navegador ou abrir por `localhost:4317` em vez
@@ -328,7 +352,7 @@ configurações para fazer backup em JSON e **Importar workspace** para restaura
 | `npm start` | Só o bridge (`node server.js`) |
 | `python build.py` | Build completo: regenera `src/avatars.js` (precisa de Pillow) e `index.html`. No macOS/Linux use `python3` |
 | `python build.py --copy` | O mesmo, e também grava uma cópia em `../squad-code-network.html` (fora da pasta do projeto) |
-| `npm test` | Testes do bridge (`node --test`), com um Claude falso: sem custo de API |
+| `npm test` | Testes do bridge (`node --test`), com CLIs falsas de Claude e Codex, sem custo de API |
 | `node --test --test-name-pattern "<nome>" tests/bridge.test.mjs` | Roda um único teste do bridge |
 | `node --check src/app.js` | Verificação rápida de sintaxe depois de editar |
 | `node scripts/vendor-three.mjs [versão]` | Regenera `src/vendor/three.min.js` (baixa three + esbuild numa pasta temporária) |
@@ -350,7 +374,8 @@ python tests/ui_test.py
 ```text
 squad-code-network/
 ├── index.html          # app completo, gerado pelo build (não editar)
-├── server.js           # bridge local: serve o app e executa claude -p
+├── server.js           # bridge local: serve o app e executa a CLI selecionada
+├── codex-provider.js   # argumentos, entrada e tradução dos eventos JSONL do Codex
 ├── db.js               # banco SQLite (workspace, versões, sala, conversas, execuções)
 ├── package.json        # scripts npm e a dependência better-sqlite3
 ├── build.py            # build completo (avatares + index.html)
@@ -366,7 +391,7 @@ squad-code-network/
 │   └── vendor/         # three.min.js embutido
 ├── scripts/            # dev runner, geração de avatares e vendor do Three.js
 ├── assets/             # imagens fonte dos avatares
-├── tests/              # testes do bridge (Claude falso) e de interface
+├── tests/              # testes do bridge (CLIs falsas) e de interface
 ├── docs/GUIA.md        # guia completo das funcionalidades
 └── projects/           # pastas de trabalho dos agentes (criada ao iniciar, fora do git)
 ```

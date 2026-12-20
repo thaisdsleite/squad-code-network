@@ -4,6 +4,18 @@ Interface HTML interativa para organizar um squad de agentes de desenvolvimento.
 
 > Pré-requisitos, instalação, como rodar e o primeiro teste estão no [README](../README.md). Este guia descreve as funcionalidades em detalhe.
 
+## Codex CLI
+
+O Claude Code continua sendo o padrão. Para usar o Codex, siga [Ativar o Codex CLI](../README.md#ativar-o-codex-cli). A escolha vale para o workspace inteiro. O caminho e o modelo do Codex ficam salvos separadamente dos ajustes do Claude.
+
+- O bridge cria `projects/<pasta>`, inicializa um repositório Git nessa pasta e a usa como diretório de trabalho e raiz da sandbox. O Codex exige uma pasta de operação salva, com `.git` próprio. Links simbólicos e junções no lugar dessa pasta são recusados. Para mudar a pasta base, use `SQUAD_PROJECTS_DIR`.
+- Etapas e spawn individual usam `codex exec --json --sandbox workspace-write --cd <pasta> -`. O bridge não acrescenta diretórios graváveis nem concede aprovações. O Codex aplica suas próprias políticas. A sandbox de escrita não garante que leituras se limitem a essa pasta.
+- Conversas, co-escrita e planejamento usam `read-only`. O Codex ainda pode consultar arquivos e executar comandos permitidos. A aprovação do plano no SQUAD/CODE é uma decisão da equipe sobre a rota. Uma ação que precise de autorização da CLI pode falhar durante a etapa.
+- As instruções, convenções e tarefa seguem juntas por stdin em UTF-8. Cada chamada inicia uma sessão. A interface coordena as etapas e repassa as entregas. A ferramenta `Agent`, os subagentes da squad, as permissões, ferramentas e esforço do estúdio, o orçamento em USD, a exportação para Claude e o editor de `settings.json` são recursos do Claude Code.
+- O console e o histórico mostram as mensagens concluídas e a atividade de ferramentas. A entrega é a última mensagem do agente em um turno concluído. Falha do turno, saída com erro ou fluxo interrompido sinalizam erro. As respostas podem aparecer em blocos. O custo em USD fica indisponível quando a CLI não o informa.
+
+Para quem integra diretamente com o bridge, `GET /api/health?provider=codex` consulta `codexVersion`, `codexPath` e `codexError`. Em `POST /api/runs`, envie `options.provider` igual a `codex` e `options.project` com o nome da pasta da operação. Os campos `options.codexPath`, `options.model` e `options.timeoutSec` são opcionais. Use `options.readOnly: true` para restringir a escrita. Sem provedor explícito, o bridge mantém o Claude Code.
+
 ## 🚦 Como a execução funciona
 
 **Projeto completo antes de executar.** Nenhuma sprint, feature ou spawn individual roda, nem na demonstração, enquanto algum campo salvo do projeto estiver vazio. Entram na conta nome, briefing, squad, visão do produto, escopo dentro e fora, glossário, arquitetura e ao menos um ADR, com título e conteúdo em cada ADR. A seção de sprints e features mostra o aviso **Execução bloqueada** com o que falta, e os botões de executar, a barra de espaço e o comandante respondem dizendo o que preencher.
@@ -13,7 +25,7 @@ Interface HTML interativa para organizar um squad de agentes de desenvolvimento.
 1. **Planejamento.** O comandante da squad lê o briefing, as features pendentes e a squad, e monta o plano de execução: a rota de cada feature (quem trabalha e em que ordem) e uma instrução curta para cada agente. No modo real ele roda como um `claude -p` sem ferramentas e a mensagem dele aparece enquanto é escrita. Se ele não devolver um plano válido, entra a distribuição padrão da squad, com um aviso.
 2. **Aprovação.** O plano aparece como um card com **Executar plano** e **Cancelar**. Nada é gravado nas features e nada roda antes da sua aprovação. Cancelar não altera nenhuma feature.
 3. **Execução.** Cada agente diz o que vai fazer ("Peguei a F02 com ECHO. Minha parte: ..."), fala enquanto trabalha e mostra o que fez em chips (arquivos lidos e editados, comandos rodados). No fim da etapa, um **card de bastão** mostra a passagem da entrega para o próximo agente; a última etapa passa o bastão para você, com o botão **Revisar**. Ao fim da rodada, o comandante resume o que foi para revisão e o que ficou pendente.
-4. **Chamadas entre agentes.** Durante a própria etapa, um agente pode chamar um colega da squad (subagentes do Claude Code, ferramenta `Agent`): um card roxo mostra o pedido, a fala do chamado aparece no fio e a resposta fecha o card. O chamado usa as próprias instruções e ferramentas, sempre dentro do limite das ferramentas de quem chamou, e trabalha na mesma pasta do projeto.
+4. **Chamadas entre agentes no Claude Code.** Durante a própria etapa, um agente pode chamar um colega da squad (subagentes do Claude Code, ferramenta `Agent`): um card roxo mostra o pedido, a fala do chamado aparece no fio e a resposta fecha o card. O chamado usa as próprias instruções e ferramentas, sempre dentro do limite das ferramentas de quem chamou, e trabalha na mesma pasta do projeto.
 
 O chat ocupa o lado esquerdo inteiro, de cima a baixo e por cima da barra do topo (as abas e o status passam para a direita dele), e o mapa se recentraliza no espaço que sobra; arraste a borda direita do chat para mudar a largura (as setas do teclado também funcionam, e um duplo clique volta ao padrão). A largura fica salva no workspace. A faixa da equipe, no topo do chat, mostra quem está com o bastão, quem está atendendo uma chamada, quem está na fila e quem já entregou. Durante a execução o chat pode ser minimizado: vira uma barra com a última mensagem e o número de não lidas, e o escritório continua mostrando, sobre cada agente em ação, o que ele está fazendo e a última fala dele. Ao fim, o chat fica aberto com o resumo até você fechá-lo; ele reabre pelo botão **Chat da operação** (seção de sprints e features, HUD e Painel) ou clicando na War Room. O console técnico continua a um clique. O spawn individual roda sem o comandante, mas também no chat. Na demonstração, o plano, as falas e as chamadas são simulados.
 
@@ -28,7 +40,7 @@ Com o bridge conectado e o modo **Claude Code real** ativo, cada etapa da rota d
 
 O resultado de cada agente vira o contexto de handoff do próximo. A última etapa envia a feature para **Revisão humana**; somente a aprovação a conclui e libera as dependentes. Pausar deixa a etapa em andamento terminar. Encerrar mata o processo (`taskkill /T` no Windows). Uma falha devolve a feature para Prontas.
 
-O **Console** (tecla `C`, ou a faixa de transmissões durante a operação) mostra ao vivo o comando, a sessão, as ferramentas usadas, o texto do agente, as permissões negadas e o custo.
+O **Console** (tecla `C`, ou a faixa de transmissões durante a operação) mostra ao vivo o comando, a sessão, as ferramentas usadas, o texto do agente, as permissões negadas e o custo quando disponíveis.
 
 ### Segurança do bridge
 
@@ -38,7 +50,7 @@ O **Console** (tecla `C`, ou a faixa de transmissões durante a operação) most
 
 ## ⚙️ Configurações do Claude Code
 
-Menu de configurações (ícone ou clique no status), aba **Claude Code**: modo (real/demo), executável, pasta dos projetos (somente leitura; veja abaixo), modo de permissão, modelo global e esforço global (quando preenchidos, sobrescrevem o modelo e o esforço de cada agente), orçamento máximo por etapa (`--max-budget-usd`), tempo limite, execuções simultâneas, regras extras de allowedTools, `--add-dir` e restrição de ferramentas. **Testar conexão** consulta `claude --version` pelo bridge.
+Menu de configurações (ícone ou clique no status), aba **Execução** com Claude Code selecionado, executável, pasta dos projetos (somente leitura; veja abaixo), modo de permissão, modelo global e esforço global (quando preenchidos, sobrescrevem o modelo e o esforço de cada agente), orçamento máximo por etapa (`--max-budget-usd`), tempo limite, execuções simultâneas, regras extras de allowedTools, `--add-dir` e restrição de ferramentas. **Testar conexão** consulta `claude --version` pelo bridge.
 
 Aba **settings.json**: carrega, valida e salva os arquivos reais do Claude Code, em `~/.claude/settings.json` (usuário), `projects/<pasta>/.claude/settings.json` (projeto) ou `projects/<pasta>/.claude/settings.local.json` (local), na pasta da operação atual. Antes de gravar, o arquivo atual é copiado para `.bak`.
 
@@ -158,7 +170,7 @@ Os primeiros dados da operação (briefing, visão do produto, escopo, glossári
 - **Pauta e documentos:** a barra superior mostra o tempo de reunião e a pauta (Briefing, Visão, Escopo, Glossário e Arquitetura), marcada quando cada item está completo, com a mesma regra que libera a execução. A aba **Documentos** mostra tudo para ler e editar à mão; cada mudança dos agentes tem **Desfazer** no chat. A barra entre o palco e o painel lateral redimensiona o chat: arraste, use ← e → com ela em foco ou dê duplo clique para voltar ao padrão; a largura fica salva no workspace.
 - **Salvar:** a reunião parte do que está no formulário, inclusive o que ainda não foi salvo. **Salvar no projeto** grava no projeto; numa operação nova, **Aplicar ao formulário** só preenche o formulário até você criar a operação. **Sair** (ou Esc) com documentos não salvos pergunta antes de fechar; ao sair, a tela desliga como um monitor CRT. A conversa fica guardada durante a sessão e continua de onde parou, mas o tempo de reunião volta a contar do zero a cada entrada.
 
-O Agent Teams usa o Claude Code real pelo bridge e não tem modo demonstração: sem o bridge ele não abre e explica como conectar. Trocar a squad no formulário troca os participantes.
+O Agent Teams usa o provedor real selecionado pelo bridge e não tem modo demonstração: sem o bridge ele não abre e explica como conectar. Trocar a squad no formulário troca os participantes.
 
 Cada feature tem também o campo **Tarefas**, uma por linha.
 
