@@ -11,6 +11,7 @@ import Database from 'better-sqlite3';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const fakeCodex = path.join(ROOT, 'tests', 'fake-codex.mjs');
+const windowsArgs = process.platform === 'win32' ? ['-c', 'windows.sandbox=mxc'] : [];
 const PORT = 4400 + Math.floor(Math.random() * 300);
 const BASE = `http://127.0.0.1:${PORT}`;
 const tmp = prefix => mkdtempSync(path.join(tmpdir(), prefix));
@@ -112,7 +113,7 @@ test('Codex uses its own health check and requires a project', async () => {
     assert.equal(res.status, 400);
   }
 });
-test('Codex passes validated reasoning effort', async () => { for (const level of ['low', 'medium']) { const { args } = await runCodex('teste', { codexEffort: level }); const i = args.indexOf('-c'); assert.notEqual(i, -1); assert.equal(args[i + 1], `model_reasoning_effort="${level}"`); } const res = await api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'x', options: { provider: 'codex', project: 'codex-test', codexEffort: 'invalid' } }) }); assert.equal(res.status, 400); });
+test('Codex passes validated reasoning effort', async () => { for (const level of ['low', 'medium']) { const { args } = await runCodex('teste', { codexEffort: level }); const i = args.indexOf(`model_reasoning_effort="${level}"`); assert.notEqual(i, -1); assert.equal(args[i - 1], '-c'); } const res = await api('/api/runs', { method: 'POST', body: JSON.stringify({ prompt: 'x', options: { provider: 'codex', project: 'codex-test', codexEffort: 'invalid' } }) }); assert.equal(res.status, 400); });
 
 test('Codex uses project sandbox and UTF-8 stdin, translates tool pairs and keeps the last message', async () => {
   const prompt = 'Revisão 🧪\n"aspas" & | %PATH% ! < >', system = 'Você é a revisora.';
@@ -122,7 +123,7 @@ test('Codex uses project sandbox and UTF-8 stdin, translates tool pairs and keep
     maxBudgetUsd: 1, effort: 'high', sandbox: 'danger-full-access',
   }, system);
   assert.equal(cwd, realpathSync.native(path.join(projectsRoot, 'codex-test')));
-  assert.deepEqual(args, ['exec', '--json', '--sandbox', 'workspace-write', '--cd', cwd, '--model', 'test-model', '-']);
+  assert.deepEqual(args, ['exec', '--json', '--sandbox', 'workspace-write', '--cd', cwd, ...windowsArgs, '--model', 'test-model', '-']);
   assert.equal(events[0].provider, 'codex');
   const init = events.find(e => e.type === 'system');
   assert.equal(init.session_id, 'fake-thread');
@@ -155,7 +156,7 @@ test('Codex uses project sandbox and UTF-8 stdin, translates tool pairs and keep
 
 test('Codex chats can narrow the sandbox and inherit the CLI model', async () => {
   const { args, cwd, events } = await runCodex('chat', { readOnly: true });
-  assert.deepEqual(args, ['exec', '--json', '--sandbox', 'read-only', '--cd', cwd, '-']);
+  assert.deepEqual(args, ['exec', '--json', '--sandbox', 'read-only', '--cd', cwd, ...windowsArgs, '-']);
   assert.equal(JSON.parse(events.at(-1).result).input, 'chat');
 });
 
@@ -490,4 +491,22 @@ test('blocked file edits fail the run even when Codex returns a final message', 
   assert.match(blocked.events.at(-1).error,/alterações de arquivo/);
   const recovered=await runCodex('EDIT_RECOVERED');
   assert.equal(recovered.events.at(-1).status,'done');
+});
+
+test('Windows requires MXC for both sandboxes and keeps effort separate in npm shims', {skip:process.platform!=='win32'}, async () => {
+  assert.equal((await (await api('/api/health')).json()).windowsSandbox,'mxc');
+  for(const readOnly of [false,true]){
+    const {args}=await runCodex('windows',{readOnly,windowsSandbox:'unelevated',codexEffort:'low'});
+    assert.equal(args[args.indexOf('--sandbox')+1],readOnly?'read-only':'workspace-write');
+    assert.ok(args.includes('windows.sandbox=mxc'));
+    assert.ok(!args.includes('--approve-for-me'));
+    assert.ok(!args.includes('--dangerously-bypass-approvals-and-sandbox'));
+  }
+  const dir=path.join(workdir,'effort shim');mkdirSync(dir);
+  const bin=path.join(dir,'codex.cmd');
+  writeFileSync(bin,`@echo off\r\n"${process.execPath}" "${fakeCodex}" %*\r\n`);
+  const {args}=await runCodex('shim',{codexPath:bin,codexEffort:'medium'});
+  assert.ok(args.includes('windows.sandbox=mxc'));
+  assert.ok(args.includes('model_reasoning_effort=medium'));
+  assert.equal(args.filter(x=>x==='-c').length,2);
 });

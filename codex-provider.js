@@ -3,6 +3,7 @@
 // Codex has no --append-system-prompt-file. Keep both sections off the command line.
 function codexInvocation(opts, system, prompt) {
   const args = ['exec', '--json', '--sandbox', opts.sandbox, '--cd', opts.cwd];
+  if (opts.windowsSandbox === 'mxc') args.push('-c', 'windows.sandbox=mxc');
   if (opts.backend === 'lmstudio') args.push('--oss', '--local-provider', 'lmstudio');
   if (opts.model) args.push('--model', opts.model);
   if (opts.effort) args.push('-c', `model_reasoning_effort="${opts.effort}"`);

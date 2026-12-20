@@ -253,6 +253,8 @@ function validateRunOptions(o = {}) {
   } else throw new Error('Execução sem pasta de projeto: informe a pasta da operação (opção "project", em projects/).');
   const timeout = Number(o.timeoutSec); out.timeoutSec = Number.isFinite(timeout) && timeout >= 10 && timeout <= 7200 ? timeout : 900;
   out.sandbox = o.readOnly === true ? 'read-only' : 'workspace-write';
+  // Require the working native Windows backend; never fall back to legacy/full access.
+  out.windowsSandbox = IS_WIN ? 'mxc' : null;
   if (o.codexBackend != null && !['default', 'lmstudio'].includes(o.codexBackend)) throw new Error('Backend Codex inválido.');
   out.backend = o.codexBackend || 'default';
   if (out.backend === 'lmstudio' && !o.model) throw new Error('Informe o identificador do modelo já instalado no LM Studio.');
@@ -281,7 +283,7 @@ async function startRun(body) {
   const id = crypto.randomUUID();
   const { args, input } = codexInvocation(opts, systemPrompt, prompt);
   // cmd shims cannot carry embedded quotes. The config parser accepts bare strings.
-  if (IS_WIN && /\.(cmd|bat)$/i.test(resolved) && opts.effort) args[args.indexOf('-c') + 1] = 'model_reasoning_effort=' + opts.effort;
+  if (IS_WIN && /\.(cmd|bat)$/i.test(resolved) && opts.effort) args[args.indexOf(`model_reasoning_effort="${opts.effort}"`)] = 'model_reasoning_effort=' + opts.effort;
   const child = spawnBin(resolved, args, {
     cwd: opts.cwd, windowsHide: true, detached: !IS_WIN,
     // Project runs: git stops at PROJECTS_DIR (see ensureProjectRepo), even when the folder's own .git is missing.
@@ -413,7 +415,7 @@ async function handle(req, res) {
       const info = await cliVersion(bin, provider);
       return json(res, 200, { ok: true, bridge: 'squad-code', provider,
         [provider + 'Version']: info.version, [provider + 'Path']: info.resolved, [provider + 'Error']: info.error,
-        defaultCwd: process.cwd(), projectsDir: longPath(PROJECTS_DIR), platform: process.platform, activeRuns: activeCount(), maxConcurrent, dbReady: !setupNeeded(), dbPath: store?.file || DB_FILE });
+        windowsSandbox: IS_WIN ? 'mxc' : null, defaultCwd: process.cwd(), projectsDir: longPath(PROJECTS_DIR), platform: process.platform, activeRuns: activeCount(), maxConcurrent, dbReady: !setupNeeded(), dbPath: store?.file || DB_FILE });
     }
     // First start: the page creates the database with the workspace the person chose (from scratch, the example, a backup or the
     // browser's copy). Validated before anything is written; refused once a workspace exists.

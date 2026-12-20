@@ -6,7 +6,7 @@ O único provedor real deste fork é Codex. Backups antigos são aceitos: o modo
 
 ## Executar
 
-Requer Git, Node.js 22+, Codex CLI instalado e autenticado e um navegador moderno. A dependência `better-sqlite3` está fixada em `12.6.2`. Não há instalação automática de modelos ou runtimes pelo app.
+Requer Git, Node.js 22+, Codex CLI instalado e autenticado e um navegador moderno. No Windows, este fork exige Codex CLI 0.162+ e suporte a MXC; foi validado com CLI 0.179.0. O bridge passa `-c windows.sandbox=mxc` e falha se esse backend não estiver disponível, sem fallback automático. A dependência `better-sqlite3` está fixada em `12.6.2`. Não há instalação automática de modelos ou runtimes pelo app.
 
 ```sh
 git clone https://github.com/thaisdsleite/squad-code-network.git
@@ -76,7 +76,7 @@ O teste real cria um bridge e pastas temporárias separados dos seus dados. Exig
 | Erro de autenticação | Verifique o login da CLI e faça novamente a autenticação no terminal |
 | Token inválido | Recarregue a página depois de reiniciar o bridge |
 | Porta ocupada | Use outra porta; não encerre processos desconhecidos |
-| Permissão negada | Confira a sandbox e a política da CLI; o app não aprova ações automaticamente |
+| Permissão negada | Confira a sandbox e a política da CLI; o app não aprova ações automaticamente. No Windows, confira se o comando usa `-c windows.sandbox=mxc`; o backend legado herdado falhou nesta máquina |
 | Modelo local falha | Confira servidor, identificador, contexto e suporte a ferramentas; não confunda health da CLI com health do modelo |
 | Erro ao carregar SQLite | Confira versão do Node e compatibilidade do módulo nativo antes de reinstalar dependências |
 | Alerta do antivírus | Pare e preserve o diagnóstico; não desative proteção nem repita comandos bloqueados |

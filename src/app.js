@@ -1914,7 +1914,7 @@ async function probeCli(r){
  const provider=providerFor(r),requestedPath=r[provider+'Path'];
  const query=new URLSearchParams({provider,[provider+'Path']:requestedPath});
  const h=await bridgeFetch('/api/health?'+query),version=h[provider+'Version'];
- return{provider,requestedPath,online:!!version,checked:true,version,path:h[provider+'Path'],error:h[provider+'Error'],defaultCwd:h.defaultCwd,projectsDir:h.projectsDir,platform:h.platform};
+ return{provider,requestedPath,online:!!version,checked:true,version,path:h[provider+'Path'],error:h[provider+'Error'],defaultCwd:h.defaultCwd,projectsDir:h.projectsDir,platform:h.platform,windowsSandbox:h.windowsSandbox};
 }
 async function testCli(){
  const r=previewDraftRuntime(),status=$('#rtProbe');
@@ -1973,7 +1973,7 @@ function shellQuote(value,shell){
 function commandPreview(a,r,shell){
  const o=stepRunOptions(a,project(),r).options,bin=r.codexPath||'codex',cwd=projectDirLabel(),slug=a.name.toLowerCase().replace(/[^a-z0-9]+/g,'-')||'agente';
  const q=v=>shellQuote(v,shell),cont=shell==='bash'?' \\':' `';
- const pairs=[['exec'],['--json'],['--sandbox','workspace-write'],['--cd','.'],...(o.codexBackend==='lmstudio'?[['--oss'],['--local-provider','lmstudio']]:[]),...(o.model?[['--model',o.model]]:[]),['-']];
+ const pairs=[['exec'],['--json'],['--sandbox','workspace-write'],['--cd','.'],...(ui.bridge.windowsSandbox==='mxc'?[['-c','windows.sandbox=mxc']]:[]),...(o.codexBackend==='lmstudio'?[['--oss'],['--local-provider','lmstudio']]:[]),...(o.model?[['--model',o.model]]:[]),['-']];
  if(o.codexEffort)pairs.splice(pairs.length-1,0,['-c',`model_reasoning_effort="${o.codexEffort}"`]);
  const flags=pairs.map(pair=>'  '+pair.map((t,i)=>i===0?`<b>${E(t)}</b>`:`<i>${E(q(t))}</i>`).join(' '));
  const lines=[`<em># ${E(a.name)} / ${E(roleLabel(a))} / modelo ${E(o.model||'padrão do '+cliName(r))} / limite ${E(o.timeoutSec)}s</em>`];
@@ -2469,7 +2469,7 @@ function reviewHTML(f){
 function approveFeature(featureId,approve){
  const f=featureById(featureId);if(!f||f.status!=='review')return toast('Somente features em revisão podem ser aprovadas.','error');
  f.status=approve?'done':'ready';f.step=0;f.currentAgentId=null;
- log(`${f.key}: ${approve?'entrega aprovada pelo operador':'ajustes solicitados pelo operador'}.`,'review');refreshBlocked();save();closeModal();render();toast(approve?'Entrega aprovada na demonstracao. Dependências liberadas.':'Feature devolvida para a fila de execução.');
+ log(`${f.key}: ${approve?'entrega aprovada pelo operador':'ajustes solicitados pelo operador'}.`,'review');project().logs.at(-1).simulated=!f.outputs.some(o=>!o.simulated);refreshBlocked();save();closeModal();render();toast(approve?'Entrega aprovada. Dependências liberadas.':'Feature devolvida para a fila de execução.');
 }
 function openFeature(featureId){const f=featureById(featureId);if(!f)return;if(['done','review','running'].includes(f.status))openOpsFeature(featureId);else openFeatureEditor(featureId);}
 
@@ -2506,7 +2506,7 @@ function openSettings(tab=ui.settingsTab){
  <div data-cli="codex" class="field full"><label for="rtCodexEffort">ESFORÇO DO CODEX (GERAL)</label><select id="rtCodexEffort" name="codexEffort"><option value="" ${r.codexEffort===''?'selected':''}>Padrão do CLI</option><option value="low" ${r.codexEffort==='low'?'selected':''}>Low</option><option value="medium" ${r.codexEffort==='medium'?'selected':''}>Medium</option><option value="high" ${r.codexEffort==='high'?'selected':''}>High</option><option value="xhigh" ${r.codexEffort==='xhigh'?'selected':''}>XHigh</option></select><small>Aplica-se a todos os agentes Codex; não é um limite de uso.</small></div>
 <div class="field full"><span class="label">PASTA DOS PROJETOS</span><div class="hint" style="margin-top:10px;word-break:break-all">Cada operação trabalha na sua própria pasta dentro de <code>${E(b.projectsDir||'projects/')}</code>, criada na primeira execução. É lá que os agentes leem e escrevem os arquivos. Esta operação: <code>${E(projectDirLabel())}</code>.</div></div>
 <div class="field"><label for="rtTimeout">TEMPO LIMITE POR ETAPA (S)</label><input id="rtTimeout" name="timeoutSec" type="number" min="10" max="7200" step="10" value="${E(r.timeoutSec)}"></div><div class="field"><label for="rtConc">EXECUÇÕES SIMULTÂNEAS NO BRIDGE</label><input id="rtConc" name="concurrency" type="number" min="1" max="8" step="1" value="${E(r.concurrency)}"></div>
- <div data-cli="codex" class="notice">${icon('info')}<span>O Codex CLI usa sua conta local e pode gerar cobranças. Etapas usam <code>workspace-write</code> na pasta da operação. Conversas e planos usam <code>read-only</code> e podem consultar arquivos. O bridge não impõe orçamento nem listas de ferramentas por agente.</span></div>
+ <div data-cli="codex" class="notice">${icon('info')}<span>O Codex CLI usa sua conta local e pode gerar cobranças. Etapas usam <code>workspace-write</code> na pasta da operação. Conversas e planos usam <code>read-only</code> e podem consultar arquivos. O bridge não impõe orçamento nem listas de ferramentas por agente.${b.windowsSandbox==='mxc'?' No Windows, o bridge exige MXC (Codex CLI 0.162+ e Windows compatível), sem fallback automático.':''}</span></div>
  </div>${commandPreviewHTML()}</form>`;
  const body=`<nav class="editor-nav" aria-label="Seções das configurações">${tabs}</nav><div class="editor-pane ${ui.settingsTab==='workspace'?'':'hidden'}" data-pane="workspace">${workspace}</div><div class="editor-pane ${ui.settingsTab==='execution'?'':'hidden'}" data-pane="execution">${execution}</div>`;
  const footer=ui.settingsTab==='execution'?`<button class="btn ghost" data-action="bridge-test">${icon('radio')}Testar conexão</button><span class="grow"></span>${cancelButton}<button class="btn primary" type="submit" form="runtimeForm" ${locked}>${icon('check')}Salvar configurações</button>`:'';

@@ -20,7 +20,7 @@ let diagnostic='';server.stdout.on('data',()=>{});server.stderr.on('data',d=>dia
 let token,active;
 async function api(p,body){const r=await fetch(base+p,{method:body?'POST':'GET',headers:{'content-type':'application/json','x-squad-token':token},body:body?JSON.stringify(body):undefined});assert.ok(r.ok,await r.clone().text());return r.json();}
 async function run(prompt,readOnly=false){
-  const started=await api('/api/runs',{prompt,options:{project:'smoke-code',codexBackend:backend,model,readOnly,timeoutSec:180}});active=started.runId;
+  const started=await api('/api/runs',{prompt,options:{project:'smoke-code',codexBackend:backend,model,readOnly,codexEffort:process.env.SQUAD_SMOKE_EFFORT||'',timeoutSec:180}});active=started.runId;
   const response=await fetch(base+`/api/runs/${active}/events`,{headers:{'x-squad-token':token},signal:AbortSignal.timeout(200000)});
   assert.ok(response.ok);
   const events=(await response.text()).split('\n').filter(l=>l.startsWith('data: ')).map(l=>JSON.parse(l.slice(6)));
@@ -38,6 +38,10 @@ try {
   console.log(`Verified bridge HTTP 200; ${health.codexVersion}; backend=${backend}`);
   const coding=await run('Work only in this current empty project. Do not install software, access the network, change configuration or create commits. Create sum.mjs exporting function sum(a,b) that adds two numbers, and sum.test.mjs using node:test and node:assert/strict, testing positive and negative numbers. Use your file editing tools, then run node --test sum.test.mjs. Finish with a short handoff stating the files and observed test result.');
   const dir=coding.cwd;
+  if(process.platform==='win32') {
+    assert.ok(coding.events[0].args.includes('windows.sandbox=mxc'),'Bridge did not require MXC');
+    assert.equal(coding.events[0].args[coding.events[0].args.indexOf('--sandbox')+1],'workspace-write');
+  }
   console.log('Coding handoff: '+coding.exit.result);
   assert.ok(readdirSync(dir).includes('sum.mjs')&&readdirSync(dir).includes('sum.test.mjs'),'Codex did not create the expected files; see the handoff above and the isolated coding-events.json.');
   assert.ok(readFileSync(path.join(dir,'sum.mjs'),'utf8').includes('sum'));
@@ -51,6 +55,8 @@ try {
   console.log('Programming: files created, edit/terminal events translated, independent Node tests passed.');
   const review=await run('Read sum.mjs and sum.test.mjs from the previous specialist. Review the implementation and run node --test sum.test.mjs. Do not write or change any files, install software, use the network or create commits. If the tests pass and sum handles negative numbers, include CODE_REVIEW_OK in your final handoff; otherwise explain the issue.',true);
   assert.match(review.exit.result,/CODE_REVIEW_OK/);
+  assert.equal(review.events[0].args[review.events[0].args.indexOf('--sandbox')+1],'read-only');
+  assert.ok(review.events.flatMap(e=>e.message?.content||[]).some(b=>b.type==='tool_use'&&b.name==='Bash'),'Reviewer did not invoke a terminal command');
   assert.deepEqual(snapshot(),before,'Read-only review changed project files');
   console.log('Handoff: a separate read-only Codex session read the files and returned CODE_REVIEW_OK; files unchanged.');
   console.log(JSON.stringify({backend,cli:health.codexVersion,programming:true,independentTests:true,toolEvents:true,readOnlyHandoff:true}));
